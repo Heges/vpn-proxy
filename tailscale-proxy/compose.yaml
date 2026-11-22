@@ -1,0 +1,32 @@
+services:
+  proxy:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PROXY_PORT:?Set PROXY_PORT in .env}:18721"
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      TS_USERSPACE: "false"
+      TS_BOOT_TIMEOUT: 1h
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_HOSTNAME: "${TS_HOSTNAME:?Set TS_HOSTNAME in .env}"
+      TS_EXTRA_ARGS: "--exit-node=${TS_EXIT_NODE:?Set TS_EXIT_NODE in .env} --exit-node-allow-lan-access=false --accept-routes=false"
+      EXPECTED_EXIT_IP: "${EXPECTED_EXIT_IP:?Set EXPECTED_EXIT_IP in .env}"
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test "$$(curl -4fsS --noproxy '' --proxy http://127.0.0.1:18721 --max-time 10 https://api.ipify.org)" = "$$EXPECTED_EXIT_IP"
+      interval: 1m
+      timeout: 15s
+      start_period: 30s
+      retries: 3
+
+volumes:
+  tailscale-state:
