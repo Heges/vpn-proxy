@@ -3,12 +3,28 @@ set -euo pipefail
 
 proxy_uid=$(id -u tinyproxy)
 
-# Only replies to the proxy's incoming clients may leave on the Docker network.
-# New outbound TCP connections, including HTTPS CONNECT, must use tailscale0.
-for firewall in iptables ip6tables; do
-    guard=(-p tcp ! -o tailscale0 -m owner --uid-owner "$proxy_uid" -m conntrack --ctdir ORIGINAL -j REJECT)
-    "$firewall" -w -C OUTPUT "${guard[@]}" 2>/dev/null || "$firewall" -w -I OUTPUT 1 "${guard[@]}"
-done
+proxy_tcp=(-p tcp ! -o tailscale0 -m owner --uid-owner "$proxy_uid")
+
+# IPv4 replies to Windows clients must be able to return through Docker.
+ipv4_guard=("${proxy_tcp[@]}" -m conntrack --ctdir ORIGINAL -j REJECT)
+iptables -w -C OUTPUT "${ipv4_guard[@]}" 2>/dev/null ||
+    iptables -w -I OUTPUT 1 "${ipv4_guard[@]}"
+
+if [[ ${PROXY_IPV4_ONLY:-false} == true ]]; then
+    # Docker sets both current interfaces and the default for future ones (including tailscale0).
+    for setting in /proc/sys/net/ipv6/conf/*/disable_ipv6; do
+        if [[ ! -r "$setting" || $(<"$setting") != 1 ]]; then
+            echo "IPv4-only mode requires $setting to be 1. Check the Compose sysctls." >&2
+            exit 1
+        fi
+    done
+    echo "IPv4-only mode: IPv6 is disabled in the proxy container."
+else
+    # Tinyproxy listens on IPv4 only, so every IPv6 TCP connection it opens must use tailscale0.
+    ipv6_guard=("${proxy_tcp[@]}" -j DROP)
+    ip6tables -w -C OUTPUT "${ipv6_guard[@]}" 2>/dev/null ||
+        ip6tables -w -I OUTPUT 1 "${ipv6_guard[@]}"
+fi
 
 # Block peers before tailscaled's INPUT rules. Docker publishes only on host loopback.
 peer_guard=(-i tailscale0 -p tcp --dport 18721 -j DROP)
@@ -25,10 +41,16 @@ tailscale_pid=$!
 tinyproxy -d -c /etc/tinyproxy/shy2.conf &
 proxy_pid=$!
 
+children=("$tailscale_pid" "$proxy_pid")
+if [[ -x /usr/local/bin/start-discord-proxy ]]; then
+    /usr/local/bin/start-discord-proxy &
+    children+=("$!")
+fi
+
 stop_children() {
-    kill -TERM "$tailscale_pid" "$proxy_pid" 2>/dev/null || true
-    wait "$tailscale_pid" "$proxy_pid" 2>/dev/null || true
+    kill -TERM "${children[@]}" 2>/dev/null || true
+    wait "${children[@]}" 2>/dev/null || true
 }
 trap stop_children EXIT
 trap 'exit 0' TERM INT
-wait -n "$tailscale_pid" "$proxy_pid"
+wait -n "${children[@]}"

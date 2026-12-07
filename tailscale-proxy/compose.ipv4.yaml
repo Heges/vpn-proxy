@@ -1,0 +1,8 @@
+# docker compose -f compose.yaml -f compose.ipv4.yaml up -d --build
+services:
+  proxy:
+    environment:
+      PROXY_IPV4_ONLY: "true"
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"

@@ -1,0 +1,9 @@
+services:
+  proxy:
+    image: "${COMPOSE_PROJECT_NAME:?Set COMPOSE_PROJECT_NAME in .env}-discord-proxy:local"
+    build:
+      context: .
+      target: discord
+    ports:
+      - "127.0.0.1:1080:1080/tcp"
+      - "127.0.0.1:21080-21095:21080-21095/udp"
